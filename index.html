@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MiniWordle (4–7 letters)</title>
+  <style>
+    :root{
+      --bg:#0f1115; --panel:#151924; --text:#e9eef7; --muted:#9aa4b2;
+      --border:#2a3142;
+      --absent:#3a3f4b; --present:#b59f3b; --correct:#538d4e;
+      --key:#232a3b; --keyText:#e9eef7;
+    }
+    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+    body{margin:0;background:var(--bg);color:var(--text);display:flex;min-height:100vh;align-items:center;justify-content:center;padding:18px}
+    .app{width:min(520px,100%);background:var(--panel);border:1px solid var(--border);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:16px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+    h1{font-size:18px;margin:0}
+    .pill{font-size:12px;color:var(--muted);border:1px solid var(--border);padding:6px 10px;border-radius:999px}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    .panel{border:1px solid var(--border);border-radius:12px;padding:12px;margin:10px 0;background:rgba(255,255,255,.02)}
+    label{font-size:12px;color:var(--muted)}
+    input[type="text"]{
+      width:220px;max-width:100%;
+      padding:10px 12px;border-radius:10px;border:1px solid var(--border);
+      background:#0c0f16;color:var(--text);outline:none;
+      letter-spacing:.12em;text-transform:uppercase;
+    }
+    button{
+      padding:10px 12px;border-radius:10px;border:1px solid var(--border);
+      background:#0c0f16;color:var(--text);cursor:pointer;
+    }
+    button:hover{filter:brightness(1.08)}
+    .small{font-size:12px;color:var(--muted)}
+    .grid{display:grid;gap:8px;justify-content:center;margin:14px 0 10px}
+    .tileRow{display:grid;gap:8px}
+    .tile{
+      width:52px;height:52px;border-radius:10px;border:1px solid var(--border);
+      display:flex;align-items:center;justify-content:center;
+      font-size:22px;font-weight:700;text-transform:uppercase;
+      background:#0c0f16;
+      user-select:none;
+    }
+    @media (max-width:420px){ .tile{width:44px;height:44px;font-size:20px} }
+    .tile.absent{background:var(--absent);border-color:transparent}
+    .tile.present{background:var(--present);border-color:transparent}
+    .tile.correct{background:var(--correct);border-color:transparent}
+    .status{min-height:22px;margin-top:6px;color:var(--muted);font-size:13px}
+    .kbd{display:grid;gap:8px;justify-content:center;margin-top:10px}
+    .kbdRow{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+    .key{
+      background:var(--key);color:var(--keyText);border:1px solid var(--border);
+      padding:10px 10px;border-radius:10px;min-width:34px;
+      text-align:center;cursor:pointer;user-select:none;font-weight:650;
+    }
+    .key.wide{min-width:70px}
+    .key.absent{background:var(--absent);border-color:transparent}
+    .key.present{background:var(--present);border-color:transparent}
+    .key.correct{background:var(--correct);border-color:transparent}
+    .linkBox{
+      display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px
+    }
+    .linkOut{
+      flex:1;min-width:220px;
+      padding:10px 12px;border-radius:10px;border:1px dashed var(--border);
+      background:#0c0f16;color:var(--text);font-size:12px;overflow:auto;
+      white-space:nowrap;
+    }
+    .hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.35}
+    .danger{color:#ffb4b4}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>MiniWordle</h1>
+      <div class="pill" id="modePill">Create / Play</div>
+    </header>
+
+    <div class="panel" id="createPanel">
+      <div class="row">
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label for="secretInput">Create a secret word (4–7 letters)</label>
+          <input id="secretInput" type="text" inputmode="latin" autocomplete="off" maxlength="7" placeholder="e.g. PLANE" />
+          <div class="small">Only A–Z letters. Shared link will start a puzzle.</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;justify-content:flex-end">
+          <button id="makeLinkBtn">Generate link</button>
+          <button id="resetBtn">Reset / New puzzle</button>
+        </div>
+      </div>
+
+      <div class="linkBox" id="linkBox" style="display:none">
+        <div class="linkOut" id="shareLink"></div>
+        <button id="copyBtn">Copy</button>
+      </div>
+      <div class="hint danger" id="securityNote" style="display:none">
+        Note: this no-backend version stores the secret in the link (encoded). It’s fine for casual play, but not “secure”.
+      </div>
+    </div>
+
+    <div class="panel" id="playInfo">
+      <div class="row" style="justify-content:space-between">
+        <div class="small" id="puzzleInfo">Puzzle: none</div>
+        <div class="small" id="guessInfo">Guesses: 0/6</div>
+      </div>
+    </div>
+
+    <div class="grid" id="grid"></div>
+
+    <div class="kbd" id="kbd"></div>
+
+    <div class="status" id="status"></div>
+  </div>
+
+<script>
+(() => {
+  // ---------- Utilities ----------
+  const $ = (id) => document.getElementById(id);
+
+  const normalizeWord = (raw) => (raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "");
+
+  // Base64url helpers (so it fits nicely in URL)
+  const b64urlEncode = (str) => {
+    const b64 = btoa(unescape(encodeURIComponent(str)));
+    return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  };
+  const b64urlDecode = (b64url) => {
+    let b64 = (b64url || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    return decodeURIComponent(escape(atob(b64)));
+  };
+
+  // ---------- Game State ----------
+  const MAX_GUESSES = 6;
+
+  let secret = "";        // A-Z only
+  let wordLen = 0;
+  let guesses = [];       // array of strings
+  let row = 0;
+  let col = 0;
+  let ended = false;
+
+  // Keyboard coloring: correct > present > absent
+  const keyState = new Map(); // letter -> "correct"|"present"|"absent"
+
+  // ---------- DOM ----------
+  const createPanel = $("createPanel");
+  const secretInput = $("secretInput");
+  const makeLinkBtn = $("makeLinkBtn");
+  const resetBtn = $("resetBtn");
+  const linkBox = $("linkBox");
+  const shareLink = $("shareLink");
+  const copyBtn = $("copyBtn");
+  const securityNote = $("securityNote");
+
+  const modePill = $("modePill");
+  const puzzleInfo = $("puzzleInfo");
+  const guessInfo = $("guessInfo");
+  const gridEl = $("grid");
+  const kbdEl = $("kbd");
+  const statusEl = $("status");
+
+  // ---------- Rendering ----------
+  function buildGrid() {
+    gridEl.innerHTML = "";
+    gridEl.style.gridTemplateRows = `repeat(${MAX_GUESSES}, 1fr)`;
+    for (let r = 0; r < MAX_GUESSES; r++) {
+      const rowEl = document.createElement("div");
+      rowEl.className = "tileRow";
+      rowEl.style.gridTemplateColumns = `repeat(${wordLen}, 1fr)`;
+      for (let c = 0; c < wordLen; c++) {
+        const t = document.createElement("div");
+        t.className = "tile";
+        t.dataset.r = r;
+        t.dataset.c = c;
+        rowEl.appendChild(t);
+      }
+      gridEl.appendChild(rowEl);
+    }
+  }
+
+  function buildKeyboard() {
+    kbdEl.innerHTML = "";
+    const rows = [
+      ["Q","W","E","R","T","Y","U","I","O","P"],
+      ["A","S","D","F","G","H","J","K","L"],
+      ["ENTER","Z","X","C","V","B","N","M","BACK"]
+    ];
+    rows.forEach((letters) => {
+      const rowEl = document.createElement("div");
+      rowEl.className = "kbdRow";
+      letters.forEach((k) => {
+        const key = document.createElement("div");
+        key.className = "key" + ((k === "ENTER" || k === "BACK") ? " wide" : "");
+        key.textContent = k === "BACK" ? "⌫" : k;
+        key.dataset.key = k;
+        key.addEventListener("click", () => onKey(k));
+        rowEl.appendChild(key);
+      });
+      kbdEl.appendChild(rowEl);
+    });
+    refreshKeyboardColors();
+  }
+
+  function setStatus(msg) {
+    statusEl.textContent = msg || "";
+  }
+
+  function refreshInfos() {
+    puzzleInfo.textContent = secret ? `Puzzle length: ${wordLen}` : "Puzzle: none";
+    guessInfo.textContent = `Guesses: ${guesses.length}/${MAX_GUESSES}`;
+  }
+
+  function tileAt(r, c) {
+    return gridEl.querySelector(`.tile[data-r="${r}"][data-c="${c}"]`);
+  }
+
+  function paintRow(r, word, classes) {
+    for (let c = 0; c < wordLen; c++) {
+      const t = tileAt(r, c);
+      t.textContent = word[c] || "";
+      t.classList.remove("absent","present","correct");
+      if (classes && classes[c]) t.classList.add(classes[c]);
+    }
+  }
+
+  function refreshBoard() {
+    for (let r = 0; r < MAX_GUESSES; r++) {
+      const w = guesses[r] || "";
+      paintRow(r, w, null);
+    }
+    // current typing preview
+    if (!ended && guesses.length < MAX_GUESSES) {
+      const current = guesses[row] || "";
+      paintRow(row, current, null);
+    }
+  }
+
+  function refreshKeyboardColors() {
+    for (const el of kbdEl.querySelectorAll(".key")) {
+      const k = el.dataset.key;
+      const letter = (k.length === 1) ? k : null;
+      el.classList.remove("absent","present","correct");
+      if (letter && keyState.has(letter)) el.classList.add(keyState.get(letter));
+    }
+  }
+
+  // ---------- Wordle scoring (handles duplicates correctly) ----------
+  function scoreGuess(guess, answer) {
+    // returns array of "correct"|"present"|"absent"
+    const res = Array(wordLen).fill("absent");
+    const ans = answer.split("");
+    const used = Array(wordLen).fill(false);
+
+    // first pass: correct
+    for (let i = 0; i < wordLen; i++) {
+      if (guess[i] === ans[i]) {
+        res[i] = "correct";
+        used[i] = true;
+      }
+    }
+    // second: present
+    for (let i = 0; i < wordLen; i++) {
+      if (res[i] === "correct") continue;
+      const ch = guess[i];
+      let found = -1;
+      for (let j = 0; j < wordLen; j++) {
+        if (!used[j] && ans[j] === ch) { found = j; break; }
+      }
+      if (found >= 0) {
+        res[i] = "present";
+        used[found] = true;
+      }
+    }
+    return res;
+  }
+
+  function upgradeKey(letter, state) {
+    const cur = keyState.get(letter);
+    const rank = { absent: 1, present: 2, correct: 3 };
+    if (!cur || rank[state] > rank[cur]) keyState.set(letter, state);
+  }
+
+  // ---------- Input handling ----------
+  function onKey(k) {
+    if (!secret) return setStatus("Create a puzzle first (or open a shared link).");
+    if (ended) return;
+
+    if (k === "ENTER") return submitGuess();
+    if (k === "BACK") return backspace();
+    if (k.length === 1 && /[A-Z]/.test(k)) return typeLetter(k);
+  }
+
+  function typeLetter(ch) {
+    if (row >= MAX_GUESSES) return;
+    let cur = guesses[row] || "";
+    if (cur.length >= wordLen) return;
+    cur += ch;
+    guesses[row] = cur;
+    col = cur.length;
+    refreshBoard();
+    setStatus("");
+  }
+
+  function backspace() {
+    if (row >= MAX_GUESSES) return;
+    let cur = guesses[row] || "";
+    if (cur.length === 0) return;
+    cur = cur.slice(0, -1);
+    guesses[row] = cur;
+    col = cur.length;
+    refreshBoard();
+  }
+
+  function submitGuess() {
+    const cur = guesses[row] || "";
+    if (cur.length !== wordLen) {
+      return setStatus(`Need ${wordLen} letters.`);
+    }
+
+    const classes = scoreGuess(cur, secret);
+    paintRow(row, cur, classes);
+
+    // update keyboard
+    for (let i = 0; i < wordLen; i++) {
+      upgradeKey(cur[i], classes[i]);
+    }
+    refreshKeyboardColors();
+
+    // win/lose
+    if (cur === secret) {
+      ended = true;
+      setStatus(`✅ Correct! You solved it in ${row + 1} guess(es).`);
+      return;
+    }
+
+    row++;
+    col = 0;
+    refreshInfos();
+
+    if (row >= MAX_GUESSES) {
+      ended = true;
+      setStatus(`❌ Out of guesses. The word was: ${secret}`);
+      return;
+    }
+
+    setStatus("");
+  }
+
+  // Physical keyboard
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") return onKey("ENTER");
+    if (e.key === "Backspace") return onKey("BACK");
+    const k = e.key.toUpperCase();
+    if (/^[A-Z]$/.test(k)) onKey(k);
+  });
+
+  // ---------- Puzzle creation / loading ----------
+  function setPuzzle(newSecret) {
+    secret = newSecret;
+    wordLen = secret.length;
+
+    guesses = Array(MAX_GUESSES).fill("");
+    row = 0; col = 0; ended = false;
+    keyState.clear();
+
+    modePill.textContent = secret ? "Play mode" : "Create / Play";
+    refreshInfos();
+    buildGrid();
+    buildKeyboard();
+    refreshBoard();
+    setStatus(secret ? "Guess the word!" : "Create a puzzle to start.");
+  }
+
+  function loadFromUrl() {
+    // Puzzle is in URL hash: #w=<base64url>
+    const hash = window.location.hash || "";
+    const m = hash.match(/#w=([A-Za-z0-9\-_]+)/);
+    if (!m) return false;
+
+    try {
+      const decoded = normalizeWord(b64urlDecode(m[1]));
+      if (decoded.length < 4 || decoded.length > 7) return false;
+      setPuzzle(decoded);
+      createPanel.style.display = "none"; // hide creator UI for solvers
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function generateLink() {
+    const w = normalizeWord(secretInput.value);
+    if (w.length < 4 || w.length > 7) {
+      setStatus("Secret must be 4–7 letters (A–Z).");
+      return;
+    }
+    const token = b64urlEncode(w);
+    const url = `${location.origin}${location.pathname}#w=${token}`;
+    shareLink.textContent = url;
+    linkBox.style.display = "flex";
+    securityNote.style.display = "block";
+    setStatus("Link generated. Share it!");
+  }
+
+  async function copyLink() {
+    const txt = shareLink.textContent || "";
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      setStatus("Copied to clipboard ✅");
+    } catch {
+      setStatus("Copy failed — select the link and copy manually.");
+    }
+  }
+
+  function resetAll() {
+    // Clear hash so you’re back to creator view
+    history.replaceState(null, "", location.pathname + location.search);
+    createPanel.style.display = "block";
+    linkBox.style.display = "none";
+    securityNote.style.display = "none";
+    secretInput.value = "";
+    setPuzzle("");
+  }
+
+  // ---------- Wire buttons ----------
+  makeLinkBtn.addEventListener("click", generateLink);
+  copyBtn.addEventListener("click", copyLink);
+  resetBtn.addEventListener("click", resetAll);
+
+  // ---------- Boot ----------
+  const loaded = loadFromUrl();
+  if (!loaded) {
+    setPuzzle("");
+    setStatus("Create a puzzle above, generate a link, and share it.");
+  }
+})();
+</script>
+</body>
+</html>
